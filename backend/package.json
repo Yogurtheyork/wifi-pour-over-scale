@@ -1,0 +1,13 @@
+{
+  "name": "scale-backend",
+  "private": true,
+  "description": "訂閱秤的 MQTT 訊息，用 WebSocket 推給前端，並提供配方與沖煮紀錄 API",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "mqtt": "^5.10.0",
+    "ws": "^8.18.0"
+  }
+}

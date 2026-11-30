@@ -1,2 +1,4 @@
 firmware/**/secrets.h
 .DS_Store
+backend/data.json
+node_modules/

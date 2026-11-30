@@ -1,0 +1,12 @@
+{
+  "name": "fake-scale",
+  "private": true,
+  "description": "模擬秤：用電腦假裝成 Arduino，發送與實機相同的 MQTT 訊息",
+  "main": "fake_scale.js",
+  "scripts": {
+    "start": "node fake_scale.js"
+  },
+  "dependencies": {
+    "mqtt": "^5.10.0"
+  }
+}
