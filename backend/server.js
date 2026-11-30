@@ -8,10 +8,11 @@
 // WebSocket  ws://<host>:3000/ws
 //   後端 → 前端：{"type":"weight","grams":123.4,"seq":42,"ms":123456,"at":<後端收到的時間>}
 //                {"type":"status","online":true|false,"stale":true|false}
+//   前端 → 後端：{"type":"sim_pour"}  叫模擬秤加水（只有模擬秤會理）
 // REST
 //   GET  /api/state       最新重量與連線狀態
 //   POST /api/tare        對秤送出歸零指令
-//   GET  /api/recipes     配方清單
+//   GET  /api/recipes     配方清單（預設配方在 recipes.json，第一次啟動時載入）
 //   POST /api/recipes     新增配方  {"name":"...", "steps":[{"grams":40,"wait":30}, ...]}
 //   GET  /api/brews       沖煮紀錄
 //   POST /api/brews       存一筆沖煮紀錄（前端沖煮完成時呼叫）
@@ -41,7 +42,7 @@ const state = { grams: null, seq: null, ms: null, at: 0, online: false };
 
 function loadData() {
   try { return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); }
-  catch { return { recipes: [{ id: 1, name: '範例三段', steps: [{ grams: 40, wait: 30 }, { grams: 80, wait: 20 }, { grams: 80, wait: 0 }] }], brews: [] }; }
+  catch { return { recipes: JSON.parse(fs.readFileSync(path.join(__dirname, 'recipes.json'), 'utf8')), brews: [] }; }
 }
 const data = loadData();
 const save = () => fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
@@ -87,6 +88,13 @@ function broadcastStatus() { broadcast(statusMsg()); }
 wss.on('connection', (ws) => {
   ws.send(JSON.stringify(statusMsg()));
   if (state.grams !== null) ws.send(JSON.stringify({ type: 'weight', ...state }));
+
+  // 前端 → 後端：{"type":"sim_pour"} 叫模擬秤加水 400 ms（硬體到之前測流程用，實機會忽略）
+  ws.on('message', (buf) => {
+    let msg;
+    try { msg = JSON.parse(buf.toString()); } catch { return; }
+    if (msg.type === 'sim_pour') mq.publish(T.cmd, JSON.stringify({ cmd: 'pour', ms: 400 }));
+  });
 });
 
 // 每秒檢查一次是否逾時，讓前端知道要暫停

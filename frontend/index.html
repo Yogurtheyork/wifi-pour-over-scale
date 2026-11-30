@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#14110f">
+  <title>手沖咖啡秤</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <button id="back" class="back" hidden aria-label="返回">‹</button>
+    <h1 id="title">手沖咖啡秤</h1>
+    <span id="conn" class="conn off">未連線</span>
+  </header>
+
+  <!-- 1. 配方清單 -->
+  <main id="screen-list" class="screen">
+    <p class="hint">選一個配方</p>
+    <div id="recipes" class="recipes"></div>
+  </main>
+
+  <!-- 2. 配方詳情 -->
+  <main id="screen-detail" class="screen" hidden>
+    <div id="detail-meta" class="meta"></div>
+    <p id="detail-note" class="note"></p>
+    <ol id="detail-steps" class="steps"></ol>
+    <div class="live">目前重量 <b id="detail-grams">--</b> g</div>
+    <button id="start" class="primary">開始</button>
+    <p class="hint">按下後會先歸零，開始注水才會開始計時。</p>
+  </main>
+
+  <!-- 3. 沖煮 -->
+  <main id="screen-brew" class="screen brew" hidden data-phase="armed">
+    <div class="brew-head">
+      <span id="brew-step">第 1 / 5 段</span>
+      <span id="brew-time">0:00</span>
+    </div>
+    <div id="dots" class="dots"></div>
+
+    <div class="stage">
+      <div id="brew-msg" class="msg">開始注水</div>
+      <div id="brew-big" class="big">0.0</div>
+      <div id="brew-unit" class="unit">g</div>
+      <div id="brew-sub" class="sub"></div>
+    </div>
+
+    <div class="bar"><div id="brew-bar" class="bar-fill"></div></div>
+    <div id="brew-foot" class="foot"></div>
+
+    <div id="paused" class="paused" hidden>秤沒有資料，已暫停</div>
+
+    <button id="sim-pour" class="sim">長按模擬倒水</button>
+    <button id="abort" class="ghost">結束沖煮</button>
+  </main>
+
+  <!-- 4. 完成 -->
+  <main id="screen-done" class="screen done" hidden>
+    <div class="msg">完成</div>
+    <div class="big"><span id="done-grams">0</span><small> g</small></div>
+    <div id="done-time" class="sub"></div>
+    <div id="done-saved" class="hint"></div>
+    <button id="again" class="primary">回到配方</button>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
