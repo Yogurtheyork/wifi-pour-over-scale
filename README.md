@@ -36,6 +36,7 @@
 - WebSocket `ws://localhost:3000/ws`：`{"type":"weight",...}`、`{"type":"status","online":true,"stale":false}`
 - `GET /api/state`、`POST /api/tare`
 - `GET/POST /api/recipes`：`{"name":"三段","steps":[{"grams":40,"wait":30},...]}`
+  - 預設配方在 `backend/recipes.json`：粕谷哲 4:6 法（20 g 粉、300 g 水、5 段各 60 g）與本組三段範例。`grams` 是該段注水量，`wait` 是達標後的等待秒數。改了之後刪掉 `backend/data.json` 重開後端即可載入。
 - `GET/POST /api/brews`：沖煮紀錄
 
 ## 在電腦上跑（不需要硬體）

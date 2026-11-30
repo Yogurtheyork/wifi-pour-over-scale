@@ -11,7 +11,7 @@
 // REST
 //   GET  /api/state       最新重量與連線狀態
 //   POST /api/tare        對秤送出歸零指令
-//   GET  /api/recipes     配方清單
+//   GET  /api/recipes     配方清單（預設配方在 recipes.json，第一次啟動時載入）
 //   POST /api/recipes     新增配方  {"name":"...", "steps":[{"grams":40,"wait":30}, ...]}
 //   GET  /api/brews       沖煮紀錄
 //   POST /api/brews       存一筆沖煮紀錄（前端沖煮完成時呼叫）
@@ -41,7 +41,7 @@ const state = { grams: null, seq: null, ms: null, at: 0, online: false };
 
 function loadData() {
   try { return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); }
-  catch { return { recipes: [{ id: 1, name: '範例三段', steps: [{ grams: 40, wait: 30 }, { grams: 80, wait: 20 }, { grams: 80, wait: 0 }] }], brews: [] }; }
+  catch { return { recipes: JSON.parse(fs.readFileSync(path.join(__dirname, 'recipes.json'), 'utf8')), brews: [] }; }
 }
 const data = loadData();
 const save = () => fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
