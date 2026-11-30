@@ -8,6 +8,7 @@
 // WebSocket  ws://<host>:3000/ws
 //   後端 → 前端：{"type":"weight","grams":123.4,"seq":42,"ms":123456,"at":<後端收到的時間>}
 //                {"type":"status","online":true|false,"stale":true|false}
+//   前端 → 後端：{"type":"sim_pour"}  叫模擬秤加水（只有模擬秤會理）
 // REST
 //   GET  /api/state       最新重量與連線狀態
 //   POST /api/tare        對秤送出歸零指令
@@ -87,6 +88,13 @@ function broadcastStatus() { broadcast(statusMsg()); }
 wss.on('connection', (ws) => {
   ws.send(JSON.stringify(statusMsg()));
   if (state.grams !== null) ws.send(JSON.stringify({ type: 'weight', ...state }));
+
+  // 前端 → 後端：{"type":"sim_pour"} 叫模擬秤加水 400 ms（硬體到之前測流程用，實機會忽略）
+  ws.on('message', (buf) => {
+    let msg;
+    try { msg = JSON.parse(buf.toString()); } catch { return; }
+    if (msg.type === 'sim_pour') mq.publish(T.cmd, JSON.stringify({ cmd: 'pour', ms: 400 }));
+  });
 });
 
 // 每秒檢查一次是否逾時，讓前端知道要暫停

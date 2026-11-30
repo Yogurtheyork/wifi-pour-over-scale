@@ -19,7 +19,7 @@
 | `simulator/` | 模擬秤（Node.js），硬體到之前用電腦假裝成 Arduino |
 | `backend/` | 後端：MQTT → WebSocket，配方與沖煮紀錄 API，順便提供 `frontend/` 靜態檔 |
 | `firmware/scale_mqtt/` | Arduino UNO WiFi Rev2 韌體（草稿） |
-| `frontend/` | 網頁前端（待做） |
+| `frontend/` | 網頁前端（手機用）：選配方 → 開始 → 沖煮畫面。純 HTML/CSS/JS，由後端直接提供 |
 
 ## 資料契約（MQTT）
 
@@ -27,7 +27,7 @@
 |---|---|---|
 | `scale/14/weight` | 秤 → | `{"grams":123.4,"seq":42,"ms":123456}`，每 200 ms |
 | `scale/14/status` | 秤 → | `online` / `offline`（retained，斷線時由 broker 代發遺囑） |
-| `scale/14/cmd` | → 秤 | `{"cmd":"tare"}` 歸零 |
+| `scale/14/cmd` | → 秤 | `{"cmd":"tare"}` 歸零；`{"cmd":"pour","ms":400}` 只有模擬秤會理，用來在網頁上長按模擬倒水 |
 
 超過 2 秒沒有新的 `seq` 就視為資料中斷，前端應暫停沖煮流程。
 
@@ -36,8 +36,21 @@
 - WebSocket `ws://localhost:3000/ws`：`{"type":"weight",...}`、`{"type":"status","online":true,"stale":false}`
 - `GET /api/state`、`POST /api/tare`
 - `GET/POST /api/recipes`：`{"name":"三段","steps":[{"grams":40,"wait":30},...]}`
-  - 預設配方在 `backend/recipes.json`：粕谷哲 4:6 法（20 g 粉、300 g 水、5 段各 60 g）與本組三段範例。`grams` 是該段注水量，`wait` 是達標後的等待秒數。改了之後刪掉 `backend/data.json` 重開後端即可載入。
+  - 預設配方在 `backend/recipes.json`：粕谷哲 4:6 法（20 g 粉、300 g 水、5 段各 60 g）與本組三段範例。`grams` 是該段注水量，`wait` 是「這一段開始注水後，隔幾秒開始下一段」（4:6 法每段 45 秒），時間從偵測到第一次注水起算。改了之後刪掉 `backend/data.json` 重開後端即可載入。
 - `GET/POST /api/brews`：沖煮紀錄
+
+## 前端（手機網頁）
+
+後端開著時，瀏覽器開 `http://<跑後端那台的 IP>:3000`（例如 Tailscale IP）。
+
+1. 選配方 → 看每段的時間與克數 → 按「開始」（會先歸零）。
+2. 偵測到重量增加 2 g 以上就開始計時。
+3. 每一段：大字顯示目前重量；這一段剩 15 g 時提醒「準備停」；達標顯示「停」；下一段開始前 3 秒倒數 3-2-1；時間到進下一段。
+4. 最後一段達標就結束，存一筆沖煮紀錄。秤斷線或資料中斷時計時會暫停。
+
+沖煮畫面下方的「長按模擬倒水」是硬體到之前測流程用的，按住時模擬秤會加水（模擬秤要開著）。
+
+流程邏輯在 `frontend/brew-logic.js`，測試：`node --test frontend/test/*.mjs`。
 
 ## 在電腦上跑（不需要硬體）
 

@@ -27,6 +27,7 @@ let grams = 0;
 let pouring = false;
 let seq = 0;
 let offlineUntil = 0;
+let pourUntil = 0;
 const start = Date.now();
 
 function connect() {
@@ -50,6 +51,8 @@ function connect() {
         grams = 0;
         console.log('[模擬秤] 收到歸零指令');
       }
+      // 網頁上「長按模擬倒水」：每次指令只倒一小段時間，沒有持續收到就自己停
+      if (msg.cmd === 'pour') pourUntil = Date.now() + Math.min(Number(msg.ms) || 400, 2000);
     } catch {
       console.warn('[模擬秤] 指令格式錯誤：', payload.toString());
     }
@@ -61,7 +64,7 @@ function connect() {
 let client = connect();
 
 setInterval(() => {
-  if (pouring) grams += (POUR_GRAMS_PER_SEC * PUBLISH_MS) / 1000 * (0.7 + Math.random() * 0.6);
+  if (pouring || Date.now() < pourUntil) grams += (POUR_GRAMS_PER_SEC * PUBLISH_MS) / 1000 * (0.7 + Math.random() * 0.6);
 
   if (Date.now() < offlineUntil) return;
   if (!client.connected) return;
