@@ -35,8 +35,12 @@ test('沒有曲線也不會壞', () => {
 });
 
 test('prompt 帶入配方、整理數據與口味', () => {
-  const p = buildPrompt(recipe, { curve: fakeCurve() }, { tags: ['偏酸'], text: '後段澀' });
+  const prev = [{ at: '2026-12-17T08:00:00Z', grind: '中細', totalGrams: 205, seconds: 70, rating: 2, taste: { tags: ['偏苦'] },
+    summary: summarizeBrew(recipe, fakeCurve()) }];
+  const p = buildPrompt(recipe, { curve: fakeCurve(), beans: '耶加雪菲', grind: '中', rating: 4, taste: { tags: ['偏酸'], text: '後段澀' } }, prev);
   assert.match(p, /配方：三段/);
   assert.match(p, /overshootGrams/);
-  assert.match(p, /偏酸；補充：後段澀/);
+  assert.match(p, /這次的設定：豆子 耶加雪菲、研磨 中/);
+  assert.match(p, /口味 偏酸（後段澀）；評分 4\/5/);
+  assert.match(p, /同配方前 1 次.*\n  1\. 2026-12-17：研磨 中細.*超倒 0\/6\/0 g；口味 偏苦；評分 2\/5/);
 });

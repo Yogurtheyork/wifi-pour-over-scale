@@ -16,9 +16,13 @@
 //   POST /api/calibrate   {"grams":100}：秤上現在放的東西是 100 g，用它校正（要先歸零）
 //   GET  /api/recipes     配方清單（預設配方在 recipes.json，第一次啟動時載入）
 //   POST /api/recipes     新增配方  {"name":"...", "steps":[{"grams":40,"wait":30}, ...]}
-//   GET  /api/brews       沖煮紀錄
-//   POST /api/brews       存一筆沖煮紀錄（前端沖煮完成時呼叫）{"recipeId","totalGrams","seconds","curve":[[秒,克],...]}
-//   POST /api/brews/:id/feedback  {"tags":["偏酸"],"text":"..."}：請 Claude 依這次沖煮給建議（需要 API 金鑰，見 feedback.js）
+//   沖煮日記（journal.js）
+//   GET    /api/brews            日記清單（新到舊，只有摘要）＋統計 {"stats":{...},"items":[...]}
+//   POST   /api/brews            存一筆（前端沖煮完成時呼叫）{"recipeId","totalGrams","seconds","curve":[[秒,克],...],"beans","dose","grind","tempC"}
+//   GET    /api/brews/:id        單筆完整內容（含重量曲線、每段整理、AI 建議）
+//   PATCH  /api/brews/:id        補寫日記 {"beans","dose","grind","tempC","rating":1-5,"notes","taste":{"tags":[],"text":""}}
+//   DELETE /api/brews/:id        刪掉一筆
+//   POST   /api/brews/:id/feedback  請 Claude 依這次沖煮（和同配方前幾次）給建議（需要 API 金鑰，見 feedback.js）
 
 const http = require('http');
 const fs = require('fs');
@@ -30,6 +34,7 @@ const { WebSocketServer } = require('ws');
 try { process.loadEnvFile(path.join(__dirname, '.env')); } catch { /* 沒有 .env 就算了 */ }
 const { brewFeedback, FeedbackError } = require('./feedback');
 const { summarizeBrew } = require('./brew-summary');
+const { cleanEntry, listItem, previousBrews, stats } = require('./journal');
 
 const MQTT_URL = process.env.MQTT_URL || 'mqtt://localhost:1883';
 const SCALE_ID = process.env.SCALE_ID || '14';
@@ -143,7 +148,7 @@ function validRecipe(r) {
 async function handleHttp(req, res) {
   const url = new URL(req.url, 'http://x');
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'GET,POST' });
+    res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE' });
     return res.end();
   }
   try {
@@ -166,25 +171,54 @@ async function handleHttp(req, res) {
       data.recipes.push(recipe); save();
       return send(res, 201, recipe);
     }
-    if (url.pathname === '/api/brews' && req.method === 'GET') return send(res, 200, data.brews);
+    if (url.pathname === '/api/brews' && req.method === 'GET') {
+      const items = [...data.brews].sort((a, b) => b.id - a.id).map(listItem);
+      return send(res, 200, { stats: stats(data.brews), items });
+    }
     if (url.pathname === '/api/brews' && req.method === 'POST') {
       const b = await readBody(req);
       // 存一份當時的配方，之後配方被改或刪掉，回饋還是對得上
       const recipe = findRecipe(b.recipeId);
-      const brew = { id: Date.now(), at: new Date().toISOString(), ...b, recipe: recipe ? { ...recipe } : undefined };
+      const brew = {
+        id: Date.now(),
+        at: new Date().toISOString(),
+        recipeId: b.recipeId,
+        recipeName: String(b.recipeName || recipe?.name || ''),
+        totalGrams: Number(b.totalGrams) || 0,
+        seconds: Number(b.seconds) || 0,
+        curve: Array.isArray(b.curve) ? b.curve.slice(0, 5000) : [],
+        recipe: recipe ? { ...recipe } : undefined,
+        ...cleanEntry(b),
+      };
       if (recipe && Array.isArray(brew.curve)) brew.summary = summarizeBrew(recipe, brew.curve);
       data.brews.push(brew); save();
       return send(res, 201, brew);
+    }
+    const one = url.pathname.match(/^\/api\/brews\/(\d+)$/);
+    if (one) {
+      const i = data.brews.findIndex((x) => String(x.id) === one[1]);
+      if (i < 0) return send(res, 404, { error: '找不到這筆沖煮紀錄' });
+      if (req.method === 'GET') return send(res, 200, data.brews[i]);
+      if (req.method === 'PATCH') {
+        Object.assign(data.brews[i], cleanEntry(await readBody(req)));
+        save();
+        return send(res, 200, data.brews[i]);
+      }
+      if (req.method === 'DELETE') {
+        data.brews.splice(i, 1); save();
+        return send(res, 200, { ok: true });
+      }
     }
     const fb = url.pathname.match(/^\/api\/brews\/(\d+)\/feedback$/);
     if (fb && req.method === 'POST') {
       const brew = data.brews.find((x) => String(x.id) === fb[1]);
       if (!brew) return send(res, 404, { error: '找不到這筆沖煮紀錄' });
-      const b = await readBody(req);
-      const taste = { tags: Array.isArray(b.tags) ? b.tags.map(String).slice(0, 8) : [], text: String(b.text || '').slice(0, 300) };
+      // 可以順便帶最新的口味、評分、心得過來，先存再問
+      Object.assign(brew, cleanEntry(await readBody(req)));
+      save();
       try {
-        brew.taste = taste;
-        brew.feedback = await brewFeedback(brew.recipe || findRecipe(brew.recipeId), brew, taste);
+        const recipe = brew.recipe || findRecipe(brew.recipeId);
+        brew.feedback = await brewFeedback(recipe, brew, previousBrews(data.brews, brew));
         save();
         return send(res, 200, brew.feedback);
       } catch (e) {

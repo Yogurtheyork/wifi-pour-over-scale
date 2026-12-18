@@ -1,4 +1,5 @@
 import { brewView, schedule, formatTime, START_DELTA, COUNTDOWN_SECS } from './brew-logic.js';
+import { brewChart } from './chart.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -15,8 +16,9 @@ let recipes = [];
 let recipe = null;
 let screen = 'list';
 let brew = null; // { status:'taring'|'armed'|'running', baseline, elapsed, lastTick, reached, prevPhase, prevStep, lastCount, curve }
-let prevScreen = 'list';
+let navStack = []; // 返回鍵用：之前看過的畫面
 let lastBrewId = null;
+let entry = null;  // 日記單筆畫面正在看的那筆
 let waiters = []; // 等某個條件成立的 Promise（例如歸零完成）
 
 // 等到 cond() 成立或逾時；每收到一筆秤的資料檢查一次
@@ -103,12 +105,22 @@ async function keepAwake(on) {
 
 // ---------- 畫面切換 ----------
 
-function show(name) {
+const SCREENS = ['list', 'detail', 'brew', 'done', 'settings', 'journal', 'entry'];
+
+// go：往前一層（返回鍵會回來）；show：直接切換並清掉返回紀錄
+function go(name) { if (screen !== name) navStack.push(screen); show(name, true); }
+function goBack() { show(navStack.pop() || 'list', true); }
+
+function show(name, keepStack = false) {
+  if (!keepStack) navStack = [];
   screen = name;
-  for (const s of ['list', 'detail', 'brew', 'done', 'settings']) $(`screen-${s}`).hidden = s !== name;
-  $('back').hidden = name !== 'detail' && name !== 'settings';
+  for (const s of SCREENS) $(`screen-${s}`).hidden = s !== name;
+  $('back').hidden = !navStack.length || name === 'brew';
   $('settings-btn').hidden = name === 'brew' || name === 'settings';
-  $('title').textContent = name === 'list' ? '手沖咖啡秤' : name === 'settings' ? '秤設定' : recipe.name;
+  const titles = { list: '手沖咖啡秤', settings: '秤設定', journal: '沖煮日記', entry: entry ? entry.recipeName : '日記' };
+  $('title').textContent = titles[name] || recipe.name;
+  if (name === 'journal') loadJournal();
+  if (name === 'list') refreshJournalCount();
 }
 
 function renderList() {
@@ -119,7 +131,7 @@ function renderList() {
     const secs = r.steps.reduce((a, s) => a + s.wait, 0);
     const b = el('button', 'recipe');
     b.append(el('span', 'name', r.name), el('span', 'info', `${r.steps.length} 段・共 ${total} g・最後一段在 ${formatTime(secs)} 開始`));
-    b.onclick = () => { recipe = r; renderDetail(); show('detail'); };
+    b.onclick = () => { recipe = r; renderDetail(); go('detail'); };
     box.append(b);
   }
   if (!recipes.length) box.append(el('p', 'hint', '沒有配方'));
@@ -132,6 +144,12 @@ function renderDetail() {
   add('粉', recipe.dose, ' g'); add('水', recipe.water, ' g'); add('粉水比', recipe.ratio);
   add('研磨', recipe.grind); add('水溫', recipe.tempC, ' °C');
   $('detail-note').textContent = recipe.note || '';
+  // 這杯的設定：豆子記上一次填的；粉量、研磨、水溫記這個配方上一次的，沒有就用配方建議值
+  const last = JSON.parse(localStorage.getItem(`setup:${recipe.id}`) || '{}');
+  $('in-beans').value = localStorage.getItem('beans') || '';
+  $('in-dose').value = last.dose ?? recipe.dose ?? '';
+  $('in-grind').value = last.grind ?? recipe.grind ?? '';
+  $('in-temp').value = last.tempC ?? recipe.tempC ?? '';
 
   const list = $('detail-steps');
   list.replaceChildren();
@@ -144,11 +162,19 @@ function renderDetail() {
 
 // ---------- 沖煮 ----------
 
+function readSetup() {
+  const setup = { beans: $('in-beans').value.trim(), dose: $('in-dose').value, grind: $('in-grind').value.trim(), tempC: $('in-temp').value };
+  localStorage.setItem('beans', setup.beans);
+  localStorage.setItem(`setup:${recipe.id}`, JSON.stringify({ dose: setup.dose, grind: setup.grind, tempC: setup.tempC }));
+  return setup;
+}
+
 async function startBrew() {
+  const setup = readSetup();
   audio = audio || new (window.AudioContext || window.webkitAudioContext)();
   audio.resume();
   keepAwake(true);
-  brew = { status: 'taring', baseline: 0, elapsed: 0, lastTick: 0, reached: -1, prevPhase: null, prevStep: -1, lastCount: null, curve: [], lastSample: -1 };
+  brew = { status: 'taring', baseline: 0, elapsed: 0, lastTick: 0, reached: -1, prevPhase: null, prevStep: -1, lastCount: null, curve: [], lastSample: -1, setup };
   const me = brew;
   $('dots').replaceChildren(...recipe.steps.map(() => el('i')));
   show('brew');
@@ -272,8 +298,9 @@ function finishBrew(grams) {
   const curve = brew.curve;
   const t0 = brew.elapsed;
   const baseline = brew.baseline;
+  const setup = brew.setup;
   endBrew();
-  resetFeedback();
+  $('open-entry').hidden = true;
   beep(1320, 600); buzz([200, 100, 200, 100, 400]);
   $('done-grams').textContent = grams.toFixed(0);
   $('done-time').textContent = `用時 ${formatTime(seconds)}`;
@@ -285,56 +312,156 @@ function finishBrew(grams) {
     $('done-grams').textContent = totalGrams.toFixed(0);
     curve.push([Math.round((t0 + 2) * 10) / 10, totalGrams]);
     try {
-      const saved = await post('/api/brews', { recipeId: id, recipeName: name, totalGrams, seconds, curve });
+      const saved = await post('/api/brews', { recipeId: id, recipeName: name, totalGrams, seconds, curve, ...setup });
       lastBrewId = saved.id;
-      $('done-saved').textContent = '已存一筆沖煮紀錄';
-      $('fb').hidden = false;
+      $('done-saved').textContent = '已記進沖煮日記';
+      $('open-entry').hidden = false;
     } catch { $('done-saved').textContent = '紀錄沒有存成功'; }
   }, 2000);
 }
 
-// ---------- AI 沖煮回饋 ----------
+// ---------- 沖煮日記 ----------
 
 const TASTES = ['剛好', '偏酸', '偏苦', '太淡', '太濃', '澀', '甜感不足'];
-const picked = new Set();
+const fmtDate = (iso) => {
+  const d = new Date(iso);
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+const starText = (r) => (r ? '★'.repeat(r) + '☆'.repeat(5 - r) : '');
 
-function resetFeedback() {
-  picked.clear();
-  $('fb').hidden = true;
-  $('fb-text').value = '';
-  $('fb-out').hidden = true;
-  $('fb-ask').disabled = false;
-  $('fb-ask').textContent = '請 AI 給建議';
-  $('fb-tags').replaceChildren(...TASTES.map((t) => {
-    const b = el('button', '', t);
-    b.onclick = () => { picked.has(t) ? picked.delete(t) : picked.add(t); b.classList.toggle('on', picked.has(t)); };
+async function refreshJournalCount() {
+  try {
+    const j = await api('/api/brews');
+    $('journal-count').textContent = j.stats.cups ? `已經記了 ${j.stats.cups} 杯・本週 ${j.stats.thisWeek} 杯` : '還沒有紀錄，沖完一杯會自動記下來';
+  } catch { /* 後端沒開時不顯示 */ }
+}
+
+async function loadJournal() {
+  const list = $('j-list');
+  let j;
+  try { j = await api('/api/brews'); } catch { list.replaceChildren(el('p', 'hint', '讀不到日記，後端有開嗎？')); return; }
+  const stat = (v, label) => { const d = el('div'); d.append(el('b', '', v), el('span', '', label)); return d; };
+  $('j-stats').replaceChildren(stat(j.stats.cups, '總杯數'), stat(j.stats.thisWeek, '最近 7 天'), stat(j.stats.avgRating ?? '-', '平均評分'));
+  list.replaceChildren();
+  for (const it of j.items) {
+    const b = el('button', 'recipe entry-item');
+    const top = el('span', 'top');
+    top.append(el('span', 'name', it.recipeName || '（未命名配方）'), el('span', 'rate', starText(it.rating)));
+    const bits = [fmtDate(it.at), `${Math.round(it.totalGrams)} g`, formatTime(it.seconds)];
+    if (it.beans) bits.push(it.beans);
+    if (it.tags.length) bits.push(it.tags.join('、'));
+    if (it.hasFeedback) bits.push('有 AI 建議');
+    b.append(top, el('span', 'info', bits.join('・')));
+    b.onclick = () => openEntry(it.id);
+    list.append(b);
+  }
+  if (!j.items.length) list.append(el('p', 'hint', '還沒有紀錄。選一個配方沖一杯，完成後會自動記進來。'));
+}
+
+async function openEntry(id) {
+  try { entry = await api(`/api/brews/${id}`); } catch { return; }
+  if (entry.error) return;
+  renderEntry();
+  go('entry');
+}
+
+let entryRating = null;
+const entryTags = new Set();
+
+function renderEntry() {
+  const e = entry;
+  const meta = $('e-meta');
+  meta.replaceChildren();
+  for (const t of [fmtDate(e.at), `總水量 ${Math.round(e.totalGrams)} g`, `用時 ${formatTime(e.seconds)}`]) meta.append(el('span', '', t));
+
+  brewChart($('e-chart'), e.curve, e.recipe);
+
+  // 每段表格（也是圖表的文字版）
+  const tbl = $('e-steps');
+  tbl.replaceChildren();
+  if (e.summary) {
+    const head = el('tr');
+    for (const h of ['段', '目標', '開始', '達標', '流速', '超倒']) head.append(el('th', '', h));
+    tbl.append(head);
+    for (const s of e.summary.steps) {
+      const tr = el('tr');
+      const over = el('td', Math.abs(s.overshootGrams) >= 5 ? 'warn' : '', `${s.overshootGrams > 0 ? '+' : ''}${s.overshootGrams} g`);
+      tr.append(el('td', '', `${s.step}`), el('td', '', `${s.targetGrams} g`), el('td', '', formatTime(s.plannedStart)),
+        el('td', '', s.reachedAt === null ? '沒到' : formatTime(s.reachedAt)),
+        el('td', '', s.flowGramsPerSec === null ? '-' : `${s.flowGramsPerSec} g/s`), over);
+      tbl.append(tr);
+    }
+  }
+
+  $('e-beans').value = e.beans || '';
+  $('e-dose').value = e.dose ?? '';
+  $('e-grind').value = e.grind || '';
+  $('e-temp').value = e.tempC ?? '';
+  $('e-taste').value = e.taste?.text || '';
+  $('e-notes').value = e.notes || '';
+  entryRating = e.rating ?? null;
+  entryTags.clear();
+  (e.taste?.tags || []).forEach((t) => entryTags.add(t));
+  renderStars();
+  $('e-tags').replaceChildren(...TASTES.map((t) => {
+    const b = el('button', entryTags.has(t) ? 'on' : '', t);
+    b.onclick = () => { entryTags.has(t) ? entryTags.delete(t) : entryTags.add(t); b.classList.toggle('on', entryTags.has(t)); };
+    return b;
+  }));
+  $('e-msg').textContent = '';
+  const fb = $('e-fb');
+  fb.hidden = !e.feedback;
+  fb.className = 'fb-out';
+  fb.textContent = e.feedback ? e.feedback.text : '';
+  $('e-ask').textContent = e.feedback ? '再問一次 AI' : '請 AI 給建議';
+}
+
+function renderStars() {
+  $('e-stars').replaceChildren(...[1, 2, 3, 4, 5].map((n) => {
+    const b = el('button', entryRating >= n ? 'on' : '', '★');
+    b.setAttribute('aria-label', `${n} 分`);
+    b.onclick = () => { entryRating = entryRating === n ? null : n; renderStars(); };
     return b;
   }));
 }
 
+const entryForm = () => ({
+  beans: $('e-beans').value, dose: $('e-dose').value, grind: $('e-grind').value, tempC: $('e-temp').value,
+  rating: entryRating, notes: $('e-notes').value, taste: { tags: [...entryTags], text: $('e-taste').value },
+});
+
+async function saveEntry() {
+  const r = await fetch(`/api/brews/${entry.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(entryForm()) });
+  if (r.ok) { entry = await r.json(); $('e-msg').textContent = '已存檔'; } else $('e-msg').textContent = '沒有存成功';
+}
+
 async function askFeedback() {
-  if (!lastBrewId) return;
-  const btn = $('fb-ask');
-  const out = $('fb-out');
+  const btn = $('e-ask');
+  const out = $('e-fb');
   btn.disabled = true;
   btn.textContent = 'AI 分析中…';
-  out.hidden = true;
+  $('e-msg').textContent = '會參考這個配方前幾次的紀錄';
   try {
-    const r = await fetch(`/api/brews/${lastBrewId}/feedback`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tags: [...picked], text: $('fb-text').value }),
-    });
+    const r = await fetch(`/api/brews/${entry.id}/feedback`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(entryForm()) });
     const body = await r.json();
     out.className = `fb-out ${r.ok ? '' : 'err'}`;
     out.textContent = r.ok ? body.text : body.error || '沒有拿到建議';
+    if (r.ok) entry.feedback = body;
+    $('e-msg').textContent = '';
   } catch {
     out.className = 'fb-out err';
     out.textContent = '連不上後端';
   }
   out.hidden = false;
   btn.disabled = false;
-  btn.textContent = '再問一次';
+  btn.textContent = '再問一次 AI';
+}
+
+async function deleteEntry() {
+  if (!confirm('確定刪除這筆沖煮紀錄？')) return;
+  await fetch(`/api/brews/${entry.id}`, { method: 'DELETE' });
+  entry = null;
+  goBack();
 }
 
 // ---------- 秤設定 ----------
@@ -385,15 +512,20 @@ window.addEventListener('blur', simStop);
 
 // ---------- 啟動 ----------
 
-$('back').onclick = () => show(screen === 'settings' ? prevScreen : 'list');
-$('settings-btn').onclick = () => { prevScreen = screen; renderInfo(); $('set-msg').textContent = ''; show('settings'); };
+$('back').onclick = goBack;
+$('settings-btn').onclick = () => { renderInfo(); $('set-msg').textContent = ''; go('settings'); };
+$('open-journal').onclick = () => go('journal');
+$('open-entry').onclick = () => { navStack = []; openEntry(lastBrewId); };
+$('e-save').onclick = saveEntry;
+$('e-ask').onclick = askFeedback;
+$('e-delete').onclick = deleteEntry;
 $('set-tare').onclick = settingsTare;
 $('set-calibrate').onclick = settingsCalibrate;
-$('fb-ask').onclick = askFeedback;
 $('start').onclick = startBrew;
-$('abort').onclick = () => { endBrew(); show('detail'); };
+$('abort').onclick = () => { endBrew(); show('list'); go('detail'); };
 $('again').onclick = () => show('list');
 
 connect();
 setInterval(tick, 100);
 api('/api/recipes').then((r) => { recipes = r; renderList(); }).catch(() => { $('recipes').replaceChildren(el('p', 'hint', '讀不到配方，後端有開嗎？')); });
+refreshJournalCount();
