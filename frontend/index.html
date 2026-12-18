@@ -13,12 +13,34 @@
     <button id="back" class="back" hidden aria-label="返回">‹</button>
     <h1 id="title">手沖咖啡秤</h1>
     <span id="conn" class="conn off">未連線</span>
+    <button id="settings-btn" class="gear" aria-label="秤設定">⚙</button>
   </header>
 
   <!-- 1. 配方清單 -->
   <main id="screen-list" class="screen">
     <p class="hint">選一個配方</p>
     <div id="recipes" class="recipes"></div>
+  </main>
+
+  <!-- 秤設定：歸零、校正、韌體狀態 -->
+  <main id="screen-settings" class="screen" hidden>
+    <div class="live-big"><b id="set-grams">--</b> g <span id="set-stable" class="stable"></span></div>
+    <dl id="set-info" class="info"></dl>
+    <button id="set-tare" class="secondary">歸零</button>
+    <section class="calib">
+      <h2>校正</h2>
+      <ol>
+        <li>秤上什麼都不放，按「歸零」。</li>
+        <li>放一個已知重量的東西（用家裡的咖啡秤量過，100～500 g 最好）。</li>
+        <li>數字穩定後，輸入它的重量，按「校正」。</li>
+      </ol>
+      <div class="row">
+        <input id="set-known" type="number" inputmode="decimal" min="1" step="0.1" placeholder="例如 250.0">
+        <span>g</span>
+        <button id="set-calibrate" class="secondary">校正</button>
+      </div>
+      <p id="set-msg" class="hint"></p>
+    </section>
   </main>
 
   <!-- 2. 配方詳情 -->
@@ -61,6 +83,15 @@
     <div class="big"><span id="done-grams">0</span><small> g</small></div>
     <div id="done-time" class="sub"></div>
     <div id="done-saved" class="hint"></div>
+
+    <section id="fb" class="fb" hidden>
+      <h2>喝起來怎麼樣？</h2>
+      <div id="fb-tags" class="chips"></div>
+      <textarea id="fb-text" rows="2" maxlength="300" placeholder="其他感受（選填），例如：後段有點澀"></textarea>
+      <button id="fb-ask" class="secondary">請 AI 給建議</button>
+      <div id="fb-out" class="fb-out" hidden></div>
+    </section>
+
     <button id="again" class="primary">回到配方</button>
   </main>
 

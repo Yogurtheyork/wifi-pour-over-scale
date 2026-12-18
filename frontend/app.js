@@ -10,11 +10,23 @@ const el = (tag, cls, text) => {
 
 // ---------- 狀態 ----------
 
-const scale = { grams: null, online: false, stale: true, wsOpen: false };
+const scale = { grams: null, online: false, stale: true, wsOpen: false, stable: null, tare: null, info: null };
 let recipes = [];
 let recipe = null;
 let screen = 'list';
-let brew = null; // { status:'armed'|'running', baseline, elapsed, lastTick, reached, prevPhase, prevStep, lastCount }
+let brew = null; // { status:'taring'|'armed'|'running', baseline, elapsed, lastTick, reached, prevPhase, prevStep, lastCount, curve }
+let prevScreen = 'list';
+let lastBrewId = null;
+let waiters = []; // 等某個條件成立的 Promise（例如歸零完成）
+
+// 等到 cond() 成立或逾時；每收到一筆秤的資料檢查一次
+function waitFor(cond, ms) {
+  return new Promise((resolve) => {
+    const w = { cond, resolve };
+    waiters.push(w);
+    setTimeout(() => { waiters = waiters.filter((x) => x !== w); resolve(false); }, ms);
+  });
+}
 
 const scaleOk = () => scale.wsOpen && scale.online && !scale.stale && scale.grams !== null;
 
@@ -27,8 +39,12 @@ function connect() {
   ws.onclose = () => { scale.wsOpen = false; renderConn(); setTimeout(connect, 1000); };
   ws.onmessage = (ev) => {
     const m = JSON.parse(ev.data);
-    if (m.type === 'weight') { scale.grams = m.grams; scale.stale = false; }
+    if (m.type === 'weight') {
+      Object.assign(scale, { grams: m.grams, stale: false, stable: m.stable ?? null, tare: m.tare ?? null });
+      waiters = waiters.filter((w) => (w.cond() ? (w.resolve(true), false) : true));
+    }
     if (m.type === 'status') { scale.online = m.online; scale.stale = m.stale; }
+    if (m.type === 'info') { scale.info = m; renderInfo(); }
     renderConn();
   };
 }
@@ -39,6 +55,24 @@ function renderConn() {
   c.className = `conn ${ok ? 'on' : 'off'}`;
   c.textContent = !scale.wsOpen ? '後端未連線' : ok ? '秤已連線' : '秤離線';
   $('start').disabled = !ok;
+  $('set-tare').disabled = !ok;
+  $('set-calibrate').disabled = !ok;
+}
+
+// 實機（韌體回報 fw）就藏起模擬倒水按鈕
+const isSimulator = () => !scale.info || scale.info.fw === 'simulator';
+
+function renderInfo() {
+  const i = scale.info;
+  const box = $('set-info');
+  box.replaceChildren();
+  const add = (k, v) => box.append(el('dt', '', k), el('dd', '', v));
+  if (!i) { add('秤', '還沒收到秤的資訊'); return; }
+  add('韌體', i.fw);
+  add('校正', i.calibrated ? `已校正（係數 ${Number(i.factor).toFixed(2)}）` : '還沒校正，重量不準');
+  if (i.ip) add('IP', i.ip);
+  if (i.rssi !== undefined) add('Wi-Fi 訊號', `${i.rssi} dBm${i.rssi > -60 ? '（好）' : i.rssi > -75 ? '（普通）' : '（弱）'}`);
+  $('sim-pour').hidden = !isSimulator();
 }
 
 const api = (path, opts) => fetch(path, opts).then((r) => r.json());
@@ -71,9 +105,10 @@ async function keepAwake(on) {
 
 function show(name) {
   screen = name;
-  for (const s of ['list', 'detail', 'brew', 'done']) $(`screen-${s}`).hidden = s !== name;
-  $('back').hidden = name !== 'detail';
-  $('title').textContent = name === 'list' ? '手沖咖啡秤' : recipe.name;
+  for (const s of ['list', 'detail', 'brew', 'done', 'settings']) $(`screen-${s}`).hidden = s !== name;
+  $('back').hidden = name !== 'detail' && name !== 'settings';
+  $('settings-btn').hidden = name === 'brew' || name === 'settings';
+  $('title').textContent = name === 'list' ? '手沖咖啡秤' : name === 'settings' ? '秤設定' : recipe.name;
 }
 
 function renderList() {
@@ -113,17 +148,20 @@ async function startBrew() {
   audio = audio || new (window.AudioContext || window.webkitAudioContext)();
   audio.resume();
   keepAwake(true);
-  brew = { status: 'taring', baseline: 0, elapsed: 0, lastTick: 0, reached: -1, prevPhase: null, prevStep: -1, lastCount: null };
+  brew = { status: 'taring', baseline: 0, elapsed: 0, lastTick: 0, reached: -1, prevPhase: null, prevStep: -1, lastCount: null, curve: [], lastSample: -1 };
+  const me = brew;
   $('dots').replaceChildren(...recipe.steps.map(() => el('i')));
   show('brew');
   renderBrew();
+  const tareBefore = scale.tare;
   await post('/api/tare');
-  // 等歸零後的新讀數進來，再記下基準
-  setTimeout(() => {
-    if (!brew || brew.status !== 'taring') return;
-    brew.baseline = scale.grams ?? 0;
-    brew.status = 'armed';
-  }, 700);
+  // 秤每歸零一次 tare 計數 +1；等看到新的計數，代表之後的讀數都是歸零後的
+  // （舊韌體沒有計數，就照舊等 0.7 秒）
+  if (tareBefore === null) await new Promise((r) => setTimeout(r, 700));
+  else await waitFor(() => scale.tare !== tareBefore, 3000);
+  if (brew !== me || brew.status !== 'taring') return;
+  brew.baseline = scale.grams ?? 0;
+  brew.status = 'armed';
 }
 
 function endBrew() {
@@ -133,6 +171,13 @@ function endBrew() {
 
 function tick() {
   if (screen === 'detail') $('detail-grams').textContent = scale.grams === null ? '--' : scale.grams.toFixed(1);
+  if (screen === 'settings') {
+    $('set-grams').textContent = scale.grams === null ? '--' : scale.grams.toFixed(1);
+    const st = $('set-stable');
+    st.hidden = scale.stable === null;
+    st.className = `stable ${scale.stable ? 'on' : ''}`;
+    st.textContent = scale.stable ? '穩定' : '變動中';
+  }
   if (screen !== 'brew' || !brew) return;
 
   const now = performance.now();
@@ -147,6 +192,11 @@ function tick() {
   if (brew.status === 'running') {
     if (ok) brew.elapsed += (now - brew.lastTick) / 1000; // 秤沒資料時時間不走
     brew.lastTick = now;
+    // 每 0.5 秒記一筆重量曲線，存紀錄和給 AI 分析用
+    if (ok && brew.elapsed - brew.lastSample >= 0.5) {
+      brew.lastSample = brew.elapsed;
+      brew.curve.push([Math.round(brew.elapsed * 10) / 10, Math.round(grams * 10) / 10]);
+    }
   }
   renderBrew(grams, ok);
 }
@@ -219,7 +269,11 @@ function finishBrew(grams) {
   const seconds = Math.round(brew.elapsed);
   const name = recipe.name;
   const id = recipe.id;
+  const curve = brew.curve;
+  const t0 = brew.elapsed;
+  const baseline = brew.baseline;
   endBrew();
+  resetFeedback();
   beep(1320, 600); buzz([200, 100, 200, 100, 400]);
   $('done-grams').textContent = grams.toFixed(0);
   $('done-time').textContent = `用時 ${formatTime(seconds)}`;
@@ -227,13 +281,82 @@ function finishBrew(grams) {
   show('done');
   // 等水流停下來再記最終重量
   setTimeout(async () => {
-    const totalGrams = scale.grams === null ? grams : Math.round(scale.grams * 10) / 10;
+    const totalGrams = scale.grams === null ? grams : Math.round(Math.max(0, scale.grams - baseline) * 10) / 10;
     $('done-grams').textContent = totalGrams.toFixed(0);
+    curve.push([Math.round((t0 + 2) * 10) / 10, totalGrams]);
     try {
-      await post('/api/brews', { recipeId: id, recipeName: name, totalGrams, seconds });
+      const saved = await post('/api/brews', { recipeId: id, recipeName: name, totalGrams, seconds, curve });
+      lastBrewId = saved.id;
       $('done-saved').textContent = '已存一筆沖煮紀錄';
+      $('fb').hidden = false;
     } catch { $('done-saved').textContent = '紀錄沒有存成功'; }
   }, 2000);
+}
+
+// ---------- AI 沖煮回饋 ----------
+
+const TASTES = ['剛好', '偏酸', '偏苦', '太淡', '太濃', '澀', '甜感不足'];
+const picked = new Set();
+
+function resetFeedback() {
+  picked.clear();
+  $('fb').hidden = true;
+  $('fb-text').value = '';
+  $('fb-out').hidden = true;
+  $('fb-ask').disabled = false;
+  $('fb-ask').textContent = '請 AI 給建議';
+  $('fb-tags').replaceChildren(...TASTES.map((t) => {
+    const b = el('button', '', t);
+    b.onclick = () => { picked.has(t) ? picked.delete(t) : picked.add(t); b.classList.toggle('on', picked.has(t)); };
+    return b;
+  }));
+}
+
+async function askFeedback() {
+  if (!lastBrewId) return;
+  const btn = $('fb-ask');
+  const out = $('fb-out');
+  btn.disabled = true;
+  btn.textContent = 'AI 分析中…';
+  out.hidden = true;
+  try {
+    const r = await fetch(`/api/brews/${lastBrewId}/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tags: [...picked], text: $('fb-text').value }),
+    });
+    const body = await r.json();
+    out.className = `fb-out ${r.ok ? '' : 'err'}`;
+    out.textContent = r.ok ? body.text : body.error || '沒有拿到建議';
+  } catch {
+    out.className = 'fb-out err';
+    out.textContent = '連不上後端';
+  }
+  out.hidden = false;
+  btn.disabled = false;
+  btn.textContent = '再問一次';
+}
+
+// ---------- 秤設定 ----------
+
+async function settingsTare() {
+  $('set-msg').textContent = '歸零中…';
+  const before = scale.tare;
+  await post('/api/tare');
+  const ok = before === null ? true : await waitFor(() => scale.tare !== before, 3000);
+  $('set-msg').textContent = ok ? '已歸零' : '秤沒有回應，檢查連線';
+}
+
+async function settingsCalibrate() {
+  const g = Number($('set-known').value);
+  if (!(g > 0)) { $('set-msg').textContent = '先輸入秤上物品的重量'; return; }
+  if (scale.stable === false) { $('set-msg').textContent = '數字還在跳，等穩定再按'; return; }
+  $('set-msg').textContent = '校正中，不要碰秤…';
+  const res = await post('/api/calibrate', { grams: g });
+  if (res.error) { $('set-msg').textContent = res.error; return; }
+  // 校正完成後讀數應該接近輸入的重量
+  const ok = await waitFor(() => Math.abs((scale.grams ?? 0) - g) < Math.max(0.5, g * 0.005), 4000);
+  $('set-msg').textContent = ok ? `校正完成，現在顯示 ${scale.grams.toFixed(1)} g` : '秤沒有回應，或讀數和輸入差很多：確認先歸零、東西有放穩';
 }
 
 // ---------- 模擬倒水（硬體到之前用） ----------
@@ -262,7 +385,11 @@ window.addEventListener('blur', simStop);
 
 // ---------- 啟動 ----------
 
-$('back').onclick = () => show('list');
+$('back').onclick = () => show(screen === 'settings' ? prevScreen : 'list');
+$('settings-btn').onclick = () => { prevScreen = screen; renderInfo(); $('set-msg').textContent = ''; show('settings'); };
+$('set-tare').onclick = settingsTare;
+$('set-calibrate').onclick = settingsCalibrate;
+$('fb-ask').onclick = askFeedback;
 $('start').onclick = startBrew;
 $('abort').onclick = () => { endBrew(); show('detail'); };
 $('again').onclick = () => show('list');
