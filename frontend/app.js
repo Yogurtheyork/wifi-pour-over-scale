@@ -19,6 +19,7 @@ let brew = null; // { status:'taring'|'armed'|'running', baseline, elapsed, last
 let navStack = []; // 返回鍵用：之前看過的畫面
 let lastBrewId = null;
 let entry = null;  // 日記單筆畫面正在看的那筆
+let taring = false; // 首頁歸零進行中，避免連按
 let waiters = []; // 等某個條件成立的 Promise（例如歸零完成）
 
 // 等到 cond() 成立或逾時；每收到一筆秤的資料檢查一次
@@ -58,6 +59,10 @@ function renderConn() {
   c.textContent = !scale.wsOpen ? '後端未連線' : ok ? '秤已連線' : '秤離線';
   $('start').disabled = !ok;
   $('set-tare').disabled = !ok;
+  // 首頁歸零：資料短暫中斷時仍可按，指令會等網路恢復後送到秤
+  $('home-tare').disabled = taring || !(scale.wsOpen && scale.online);
+  $('home-grams').textContent = scale.grams === null ? '--' : scale.grams.toFixed(1);
+  $('home-grams').parentElement.classList.toggle('stale', !ok);
   $('set-calibrate').disabled = !ok;
 }
 
@@ -474,6 +479,22 @@ async function settingsTare() {
   $('set-msg').textContent = ok ? '已歸零' : '秤沒有回應，檢查連線';
 }
 
+async function homeTare() {
+  taring = true;
+  renderConn();
+  $('home-msg').textContent = '歸零中…';
+  const before = scale.tare;
+  let ok = false;
+  try {
+    const res = await post('/api/tare');
+    ok = !res.error && (before === null || await waitFor(() => scale.tare !== before, 8000));
+  } catch { /* 後端連不上，當作失敗 */ }
+  taring = false;
+  renderConn();
+  $('home-msg').textContent = ok ? '已歸零' : '秤沒有回應，請再按一次';
+  if (ok) setTimeout(() => { if ($('home-msg').textContent === '已歸零') $('home-msg').textContent = ''; }, 3000);
+}
+
 async function settingsCalibrate() {
   const g = Number($('set-known').value);
   if (!(g > 0)) { $('set-msg').textContent = '先輸入秤上物品的重量'; return; }
@@ -520,6 +541,7 @@ $('e-save').onclick = saveEntry;
 $('e-ask').onclick = askFeedback;
 $('e-delete').onclick = deleteEntry;
 $('set-tare').onclick = settingsTare;
+$('home-tare').onclick = homeTare;
 $('set-calibrate').onclick = settingsCalibrate;
 $('start').onclick = startBrew;
 $('abort').onclick = () => { endBrew(); show('list'); go('detail'); };
