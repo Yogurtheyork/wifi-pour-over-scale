@@ -1,7 +1,7 @@
 // 跑法：node --test frontend/test/*.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { schedule, brewView, formatTime } from '../brew-logic.js';
+import { schedule, brewView, formatTime, parseTolerance } from '../brew-logic.js';
 
 const kasuya = { steps: [60, 60, 60, 60, 60].map((g, i) => ({ grams: g, wait: i < 4 ? 45 : 0 })) };
 
@@ -22,6 +22,25 @@ test('第一段：注水 → 剩 15 g 準備停 → 達標等待', () => {
   assert.equal(wait.phase, 'wait');
   assert.equal(wait.remaining, 0);
   assert.equal(wait.toNext, 35);
+});
+
+test('預設目標前後 5 g 以內就顯示停', () => {
+  assert.equal(brewView(kasuya, 9, 54.9).phase, 'near');
+  assert.equal(brewView(kasuya, 9, 55).phase, 'wait');
+  assert.equal(brewView(kasuya, 9, 65).phase, 'wait');
+  assert.equal(brewView(kasuya, 55, 114.9).phase, 'near');
+  assert.equal(brewView(kasuya, 55, 115).phase, 'wait');
+  assert.equal(brewView(kasuya, 190, 294.9).phase, 'near');
+  assert.equal(brewView(kasuya, 190, 295).phase, 'done');
+});
+
+test('停的範圍可以自己調', () => {
+  assert.equal(brewView(kasuya, 9, 57, 2).phase, 'near');
+  assert.equal(brewView(kasuya, 9, 58, 2).phase, 'wait');
+  assert.equal(brewView(kasuya, 9, 59.9, 0).phase, 'near');
+  assert.equal(parseTolerance('2.5'), 2.5);
+  assert.equal(parseTolerance('0'), 0);
+  for (const bad of [null, '', ' ', 'abc', '-1', '11']) assert.equal(parseTolerance(bad), null);
 });
 
 test('下一段開始前 3 秒進入倒數，時間到就換段', () => {

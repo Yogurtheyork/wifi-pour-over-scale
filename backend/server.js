@@ -188,9 +188,10 @@ async function handleHttp(req, res) {
         seconds: Number(b.seconds) || 0,
         curve: Array.isArray(b.curve) ? b.curve.slice(0, 5000) : [],
         recipe: recipe ? { ...recipe } : undefined,
+        stopTolerance: b.stopTolerance >= 0 && b.stopTolerance <= 10 ? Number(b.stopTolerance) : undefined,
         ...cleanEntry(b),
       };
-      if (recipe && Array.isArray(brew.curve)) brew.summary = summarizeBrew(recipe, brew.curve);
+      if (recipe && Array.isArray(brew.curve)) brew.summary = summarizeBrew(recipe, brew.curve, brew.stopTolerance);
       data.brews.push(brew); save();
       return send(res, 201, brew);
     }

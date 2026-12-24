@@ -34,7 +34,7 @@ const fmtSetup = (b) => [
 ].filter(Boolean).join('、') || '沒有填';
 
 function buildPrompt(recipe, brew, previous = []) {
-  const summary = brew.summary || summarizeBrew(recipe, brew.curve);
+  const summary = brew.summary || summarizeBrew(recipe, brew.curve, brew.stopTolerance);
   const meta = ['dose', 'water', 'ratio', 'grind', 'tempC'].filter((k) => recipe[k] !== undefined)
     .map((k) => `${k}: ${recipe[k]}`).join('、');
   const prev = previous.map((p, i) => {

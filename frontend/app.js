@@ -1,4 +1,4 @@
-import { brewView, schedule, formatTime, START_DELTA, COUNTDOWN_SECS } from './brew-logic.js';
+import { brewView, schedule, formatTime, START_DELTA, COUNTDOWN_SECS, STOP_TOLERANCE, MAX_STOP_TOLERANCE, parseTolerance } from './brew-logic.js';
 import { brewChart } from './chart.js';
 
 const $ = (id) => document.getElementById(id);
@@ -179,7 +179,7 @@ async function startBrew() {
   audio = audio || new (window.AudioContext || window.webkitAudioContext)();
   audio.resume();
   keepAwake(true);
-  brew = { status: 'taring', baseline: 0, elapsed: 0, lastTick: 0, reached: -1, prevPhase: null, prevStep: -1, lastCount: null, curve: [], lastSample: -1, setup };
+  brew = { status: 'taring', baseline: 0, elapsed: 0, lastTick: 0, reached: -1, prevPhase: null, prevStep: -1, lastCount: null, curve: [], lastSample: -1, setup, tolerance: stopTolerance() };
   const me = brew;
   $('dots').replaceChildren(...recipe.steps.map(() => el('i')));
   show('brew');
@@ -249,7 +249,7 @@ function renderBrew(grams = 0, ok = true) {
     return;
   }
 
-  const v = brewView(recipe, brew.elapsed, grams);
+  const v = brewView(recipe, brew.elapsed, grams, brew.tolerance);
 
   if (v.phase === 'done') return finishBrew(grams);
 
@@ -304,6 +304,7 @@ function finishBrew(grams) {
   const t0 = brew.elapsed;
   const baseline = brew.baseline;
   const setup = brew.setup;
+  const stopTolerance = brew.tolerance;
   endBrew();
   $('open-entry').hidden = true;
   beep(1320, 600); buzz([200, 100, 200, 100, 400]);
@@ -317,7 +318,7 @@ function finishBrew(grams) {
     $('done-grams').textContent = totalGrams.toFixed(0);
     curve.push([Math.round((t0 + 2) * 10) / 10, totalGrams]);
     try {
-      const saved = await post('/api/brews', { recipeId: id, recipeName: name, totalGrams, seconds, curve, ...setup });
+      const saved = await post('/api/brews', { recipeId: id, recipeName: name, totalGrams, seconds, curve, stopTolerance, ...setup });
       lastBrewId = saved.id;
       $('done-saved').textContent = '已記進沖煮日記';
       $('open-entry').hidden = false;
@@ -470,6 +471,18 @@ async function deleteEntry() {
 }
 
 // ---------- 秤設定 ----------
+
+// 離目標幾克就顯示「停」，記在這支手機的瀏覽器裡
+function stopTolerance() { return parseTolerance(localStorage.getItem('stopTolerance')) ?? STOP_TOLERANCE; }
+
+function saveTolerance() {
+  const n = parseTolerance($('set-tolerance').value);
+  if (n === null) { $('tolerance-msg').textContent = `請輸入 0 到 ${MAX_STOP_TOLERANCE} 之間的數字`; return; }
+  localStorage.setItem('stopTolerance', String(n));
+  $('tolerance-msg').textContent = `已存檔，離目標 ${n} g 以內就顯示「停」`;
+}
+$('set-tolerance').value = stopTolerance();
+$('set-tolerance').onchange = saveTolerance;
 
 async function settingsTare() {
   $('set-msg').textContent = '歸零中…';
