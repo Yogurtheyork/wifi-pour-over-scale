@@ -1,4 +1,4 @@
-// Wi-Fi 手沖咖啡秤 外殼 v0.7.1（第14組）— OpenSCAD 參數化模型
+// Wi-Fi 手沖咖啡秤 外殼 v0.7.1— OpenSCAD 參數化模型
 //
 // 參考開源電子秤常見做法（SparkFun HX711 指南的 "Z" 型安裝；MakerWorld 的 ESP32+HX711 WiFi 秤外殼：
 // 下方 M5、上方 M4 鎖荷重元，電路板放在不會動的底座，USB 從側面開孔）。
